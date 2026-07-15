@@ -2,3 +2,4 @@
 __pycache__/
 *.pyc
 gap_log.txt
+data/user_memory.json

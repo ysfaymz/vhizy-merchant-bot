@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>Vhizy Merchant Destek Botu</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    font-family: -apple-system, sans-serif;
+    background: #0d1117;
+    color: #e6edf3;
+    margin: 0;
+    display: flex;
+    height: 100vh;
+  }
+  #sidebar {
+    width: 220px;
+    background: #161b22;
+    border-right: 1px solid #30363d;
+    padding: 15px;
+    overflow-y: auto;
+    flex-shrink: 0;
+  }
+  #sidebar h2 { font-size: 14px; color: #8b949e; margin: 0 0 10px 0; }
+  #new-chat-btn {
+    width: 100%;
+    padding: 8px;
+    border-radius: 8px;
+    border: 1px solid #30363d;
+    background: #21262d;
+    color: #e6edf3;
+    cursor: pointer;
+    margin-bottom: 15px;
+    font-size: 13px;
+  }
+  #new-chat-btn:hover { background: #30363d; }
+  .chat-item {
+    padding: 8px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-size: 13px;
+    color: #c9d1d9;
+    margin-bottom: 4px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat-item:hover { background: #21262d; }
+  .chat-item.active { background: #30363d; color: #58a6ff; }
+  #main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 20px;
+    max-width: 800px;
+  }
+  h1 { font-size: 20px; color: #58a6ff; margin-top: 0; }
+  #chat-box {
+    border: 1px solid #30363d;
+    border-radius: 10px;
+    padding: 15px;
+    flex: 1;
+    overflow-y: auto;
+    background: #161b22;
+    margin-bottom: 15px;
+  }
+  .msg { margin-bottom: 12px; line-height: 1.5; }
+  .user { color: #79c0ff; font-weight: bold; }
+  .bot { color: #d2a8ff; font-weight: bold; }
+  .sources { font-size: 12px; color: #8b949e; margin-top: 4px; }
+  .msg img { max-width: 200px; border-radius: 8px; margin-top: 6px; display: block; }
+  #input-row { display: flex; gap: 8px; align-items: center; }
+  #question-input {
+    flex: 1;
+    padding: 10px;
+    border-radius: 8px;
+    border: 1px solid #30363d;
+    background: #0d1117;
+    color: #e6edf3;
+    font-size: 14px;
+  }
+  #send-btn, #image-btn {
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: none;
+    color: white;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  #send-btn { background: #238636; }
+  #send-btn:hover { background: #2ea043; }
+  #image-btn { background: #30363d; }
+  #image-btn:hover { background: #3d444d; }
+  #image-preview {
+    display: none;
+    max-width: 80px;
+    border-radius: 6px;
+    margin-bottom: 8px;
+  }
+</style>
+</head>
+<body>
+  <div id="sidebar">
+    <h2>SOHBETLER</h2>
+    <button id="new-chat-btn">+ Yeni Sohbet</button>
+    <div id="chat-list"></div>
+  </div>
+
+  <div id="main">
+    <h1>🤖 Vhizy Merchant Destek Botu</h1>
+    <div id="chat-box"></div>
+    <img id="image-preview" />
+    <div id="input-row">
+      <input type="file" id="image-input" accept="image/*" style="display:none" />
+      <button id="image-btn">📷</button>
+      <input type="text" id="question-input" placeholder="Sorunuzu yazın..." />
+      <button id="send-btn">Gönder</button>
+    </div>
+  </div>
+
+<script>
+const chatBox = document.getElementById("chat-box");
+const input = document.getElementById("question-input");
+const sendBtn = document.getElementById("send-btn");
+const imageBtn = document.getElementById("image-btn");
+const imageInput = document.getElementById("image-input");
+const imagePreview = document.getElementById("image-preview");
+const newChatBtn = document.getElementById("new-chat-btn");
+const chatList = document.getElementById("chat-list");
+
+let pendingImageBase64 = null;
+let currentSessionId = null;
+
+function loadChatIndex() {
+  const raw = localStorage.getItem("vhizy_chats");
+  return raw ? JSON.parse(raw) : [];
+}
+
+function saveChatIndex(chats) {
+  localStorage.setItem("vhizy_chats", JSON.stringify(chats));
+}
+
+function generateId() {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, function (c) {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
+function renderChatList() {
+  const chats = loadChatIndex();
+  chatList.innerHTML = "";
+  chats.forEach((chat) => {
+    const div = document.createElement("div");
+    div.className = "chat-item" + (chat.id === currentSessionId ? " active" : "");
+    div.textContent = chat.title;
+    div.addEventListener("click", () => switchToSession(chat.id));
+    chatList.appendChild(div);
+  });
+}
+
+async function switchToSession(sessionId) {
+  currentSessionId = sessionId;
+  localStorage.setItem("vhizy_current_session", sessionId);
+  renderChatList();
+
+  chatBox.innerHTML = "";
+  try {
+    const response = await fetch(`/history/${sessionId}`);
+    const data = await response.json();
+    data.messages.forEach((m) => {
+      addMessage(m.sender, m.text, m.sources, m.image);
+    });
+  } catch (err) {
+    console.error("Geçmiş yüklenemedi", err);
+  }
+}
+
+function startNewChat() {
+  const newId = generateId();
+  const chats = loadChatIndex();
+  chats.unshift({ id: newId, title: "Yeni Sohbet" });
+  saveChatIndex(chats);
+  switchToSession(newId);
+}
+
+function updateChatTitle(sessionId, firstQuestion) {
+  const chats = loadChatIndex();
+  const chat = chats.find((c) => c.id === sessionId);
+  if (chat && chat.title === "Yeni Sohbet") {
+    chat.title = firstQuestion.slice(0, 30) + (firstQuestion.length > 30 ? "..." : "");
+    saveChatIndex(chats);
+    renderChatList();
+  }
+}
+
+function addMessage(sender, text, sources, imageSrc) {
+  const div = document.createElement("div");
+  div.className = "msg";
+  const label = sender === "user" ? "Sen" : "Bot";
+  const cssClass = sender === "user" ? "user" : "bot";
+  div.innerHTML = `<span class="${cssClass}">${label}:</span> ${text}`;
+  if (imageSrc) {
+    const img = document.createElement("img");
+    img.src = imageSrc;
+    div.appendChild(img);
+  }
+  if (sources && sources.length > 0) {
+    const src = document.createElement("div");
+    src.className = "sources";
+    src.textContent = "Kaynaklar: " + sources.map((s) => s.category).join(", ");
+    div.appendChild(src);
+  }
+  chatBox.appendChild(div);
+  chatBox.scrollTop = chatBox.scrollHeight;
+}
+
+imageBtn.addEventListener("click", () => imageInput.click());
+
+imageInput.addEventListener("change", () => {
+  const file = imageInput.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    pendingImageBase64 = reader.result;
+    imagePreview.src = reader.result;
+    imagePreview.style.display = "block";
+  };
+  reader.readAsDataURL(file);
+});
+
+async function sendMessage() {
+  const question = input.value.trim();
+  if (!question && !pendingImageBase64) return;
+  if (!currentSessionId) startNewChat();
+
+  addMessage("user", question || "(resim gönderildi)", null, pendingImageBase64);
+  updateChatTitle(currentSessionId, question || "Görsel sohbeti");
+
+  const payload = {
+    question: question || "Bu görselde ne var, açıklar mısın?",
+    session_id: currentSessionId,
+  };
+  if (pendingImageBase64) {
+    payload.image_base64 = pendingImageBase64;
+  }
+
+  input.value = "";
+  imagePreview.style.display = "none";
+  pendingImageBase64 = null;
+  imageInput.value = "";
+
+  try {
+    const response = await fetch("/chat", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": "demo-key-123",
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await response.json();
+    addMessage("bot", data.answer, data.sources);
+  } catch (err) {
+    addMessage("bot", "Bir hata oluştu, sunucunun çalıştığından emin olun.");
+  }
+}
+
+sendBtn.addEventListener("click", sendMessage);
+input.addEventListener("keypress", (e) => {
+  if (e.key === "Enter") sendMessage();
+});
+newChatBtn.addEventListener("click", startNewChat);
+
+const existingChats = loadChatIndex();
+const savedSession = localStorage.getItem("vhizy_current_session");
+if (existingChats.length > 0 && savedSession) {
+  switchToSession(savedSession);
+} else {
+  startNewChat();
+}
+</script>
+</body>
+</html>
